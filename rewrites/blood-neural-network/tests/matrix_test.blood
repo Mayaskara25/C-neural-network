@@ -1,0 +1,66 @@
+namespace blood_nn.matrix_test
+
+priv fn read_matrix_prompted(mut m: blood_nn.matrix.Matrix) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let i: i32 = 0
+    while i < m.rows {
+        let j: i32 = 0
+        while j < m.cols {
+            std.sys.Stdio.write_out("..")?
+            let .Some(v) = blood_nn.matrix.read_stdin_f32() else {
+                std.sys.Stdio.eprintln("error : invalid or missing input, matrix incomplete")
+                return false
+            }
+            blood_nn.matrix.mat_set(mut m, i, j, v)
+            j += 1
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn run() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let a = blood_nn.matrix.create_mat(2, 2)
+    if !read_matrix_prompted(mut a)? {
+        return 1
+    }
+    blood_nn.matrix.print_mat(a)?
+    std.sys.Stdio.write_out("\n")?
+
+    let b = blood_nn.matrix.create_mat(2, 2)
+    if !read_matrix_prompted(mut b)? {
+        return 1
+    }
+    blood_nn.matrix.print_mat(b)?
+    std.sys.Stdio.write_out("\n")?
+
+    let c = blood_nn.matrix.other_op_mat(a, blood_nn.activation.sigmoid_activation)
+    blood_nn.matrix.print_mat(c)?
+    std.sys.Stdio.write_out("\n")?
+
+    let d = blood_nn.matrix.other_op_mat(a, blood_nn.activation.relu_activation)
+    blood_nn.matrix.print_mat(d)?
+    std.sys.Stdio.write_out("\n")?
+
+    let e = blood_nn.matrix.other_op_mat(a, blood_nn.activation.tanh_activation)
+    blood_nn.matrix.print_mat(e)?
+    std.sys.Stdio.write_out("\n")?
+
+    let f = blood_nn.matrix.other_op_mat(a, blood_nn.activation.sigmoid_derivative)
+    blood_nn.matrix.print_mat(f)?
+    std.sys.Stdio.write_out("\n")?
+
+    let g = blood_nn.matrix.other_op_mat(a, blood_nn.activation.tanh_derivative)
+    blood_nn.matrix.print_mat(g)?
+    std.sys.Stdio.write_out("\n")?
+
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

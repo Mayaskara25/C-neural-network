@@ -1,0 +1,143 @@
+namespace blood_nn.layer
+
+pub struct DenseLayer {
+    pub in_size: u64
+    pub out_size: u64
+    pub weights: blood_nn.matrix.Matrix
+    pub bias: blood_nn.matrix.Matrix
+    pub output: blood_nn.matrix.Matrix
+    pub input: blood_nn.matrix.Matrix
+    pub z: blood_nn.matrix.Matrix
+    pub delta: blood_nn.matrix.Matrix
+    pub dw: blood_nn.matrix.Matrix
+    pub db: blood_nn.matrix.Matrix
+    pub dx: blood_nn.matrix.Matrix
+    pub accumulated_dw: blood_nn.matrix.Matrix
+    pub accumulated_db: blood_nn.matrix.Matrix
+    pub activation: blood_nn.activation.ActivationId
+}
+
+pub fn create_dense_layer(
+    input_size: i32,
+    output_size: i32,
+    activation: blood_nn.activation.ActivationId,
+    mut rng: std.rand.Rng,
+) -> DenseLayer {
+    let weights = blood_nn.matrix.create_mat(output_size, input_size)
+    let bias = blood_nn.matrix.create_mat(output_size, 1)
+
+    if activation is .Relu {
+        blood_nn.matrix.he_init_mat(mut weights, input_size, mut rng)
+    } else {
+        blood_nn.matrix.xavier_init_mat(mut weights, input_size, mut rng)
+    }
+
+    DenseLayer {
+        in_size: input_size.to_u64()
+        out_size: output_size.to_u64()
+        weights: move weights
+        bias: move bias
+        output: blood_nn.matrix.create_mat(output_size, 1)
+        input: blood_nn.matrix.create_mat(input_size, 1)
+        z: blood_nn.matrix.create_mat(output_size, 1)
+        delta: blood_nn.matrix.create_mat(output_size, 1)
+        dw: blood_nn.matrix.create_mat(output_size, input_size)
+        db: blood_nn.matrix.create_mat(output_size, 1)
+        dx: blood_nn.matrix.create_mat(input_size, 1)
+        accumulated_dw: blood_nn.matrix.create_mat(output_size, input_size)
+        accumulated_db: blood_nn.matrix.create_mat(output_size, 1)
+        activation
+    }
+}
+
+/// Zero-allocation forward pass: caches input, computes z = W*x + b and output = act(z) in place.
+pub fn forward_pass(input: blood_nn.matrix.Matrix, mut layer: DenseLayer) {
+    let in_n: u64 = layer.in_size
+    let out_n: u64 = layer.out_size
+    let act = layer.activation
+
+    for c in 0..in_n {
+        layer.input.data[c] = input.data[c]
+    }
+
+    for r in 0..out_n {
+        let row: u64 = r * in_n
+        let sum: f32 = layer.bias.data[r]
+        for c in 0..in_n {
+            sum += layer.weights.data[row + c] * layer.input.data[c]
+        }
+        layer.z.data[r] = sum
+        layer.output.data[r] = blood_nn.activation.apply_activation(act, sum)
+    }
+}
+
+/// Zero-allocation backward pass writing delta, dW, db, and dx in place.
+pub fn backward_pass(upstream_gradient: blood_nn.matrix.Matrix, mut layer: DenseLayer) {
+    let in_n: u64 = layer.in_size
+    let out_n: u64 = layer.out_size
+    let act = layer.activation
+
+    for c in 0..in_n {
+        layer.dx.data[c] = 0.0
+    }
+
+    for r in 0..out_n {
+        let d: f32 = upstream_gradient.data[r] * blood_nn.activation.apply_derivative(act, layer.z.data[r])
+        layer.delta.data[r] = d
+        layer.db.data[r] = d
+        let row: u64 = r * in_n
+        for c in 0..in_n {
+            layer.dw.data[row + c] = d * layer.input.data[c]
+            layer.dx.data[c] += layer.weights.data[row + c] * d
+        }
+    }
+}
+
+/// Fused zero-allocation backward pass + gradient accumulation for mini-batch SGD.
+pub fn backward_and_accumulate(
+    upstream_gradient: blood_nn.matrix.Matrix,
+    mut layer: DenseLayer,
+    compute_dx: bool,
+) {
+    let in_n: u64 = layer.in_size
+    let out_n: u64 = layer.out_size
+    let act = layer.activation
+
+    if compute_dx {
+        for c in 0..in_n {
+            layer.dx.data[c] = 0.0
+        }
+    }
+
+    for r in 0..out_n {
+        let d: f32 = upstream_gradient.data[r] * blood_nn.activation.apply_derivative(act, layer.z.data[r])
+        layer.accumulated_db.data[r] += d
+        let row: u64 = r * in_n
+        if compute_dx {
+            for c in 0..in_n {
+                layer.accumulated_dw.data[row + c] += d * layer.input.data[c]
+                layer.dx.data[c] += layer.weights.data[row + c] * d
+            }
+        } else {
+            for c in 0..in_n {
+                layer.accumulated_dw.data[row + c] += d * layer.input.data[c]
+            }
+        }
+    }
+}
+
+pub fn zero_accumulators(mut layer: DenseLayer) {
+    blood_nn.matrix.zero_mat(mut layer.accumulated_db)
+    blood_nn.matrix.zero_mat(mut layer.accumulated_dw)
+}
+
+pub fn accumulate_gradients(mut layer: DenseLayer) {
+    let w_len: u64 = layer.dw.data.len()
+    for i in 0..w_len {
+        layer.accumulated_dw.data[i] += layer.dw.data[i]
+    }
+    let b_len: u64 = layer.db.data.len()
+    for i in 0..b_len {
+        layer.accumulated_db.data[i] += layer.db.data[i]
+    }
+}

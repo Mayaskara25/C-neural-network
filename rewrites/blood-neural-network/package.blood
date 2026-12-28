@@ -1,0 +1,7 @@
+Package {
+    name: "blood_nn"
+    version: "0.1.0"
+    batches: [
+        Batch { name: "all", include: ["src", "tests"] }
+    ]
+}

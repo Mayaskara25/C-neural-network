@@ -1,0 +1,202 @@
+namespace blood_nn.loss
+
+@derive(Copy, Eq)
+pub enum LossId {
+    Mse
+    Mae
+    Huber
+}
+
+/// Zero-allocation MSE computation.
+pub fn mse_direct(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 {
+    let n: u64 = y_actual.data.len()
+    let total: f32 = 0.0
+    for i in 0..n {
+        let d: f32 = y_actual.data[i] - y_predicted.data[i]
+        total += d * d
+    }
+    total / n.to_f32()
+}
+
+pub fn mse(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for mse calculation")
+        return 1.0
+    }
+    mse_direct(y_predicted, y_actual)
+}
+
+pub fn mse_derivative_into(
+    y_predicted: blood_nn.matrix.Matrix,
+    y_actual: blood_nn.matrix.Matrix,
+    mut out: blood_nn.matrix.Matrix,
+) {
+    let n: u64 = y_actual.data.len()
+    let coeff: f32 = -2.0 / n.to_f32()
+    for i in 0..n {
+        out.data[i] = (y_actual.data[i] - y_predicted.data[i]) * coeff
+    }
+}
+
+pub fn mse_derivative(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> blood_nn.matrix.Matrix needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for mse calculation")
+        return blood_nn.matrix.empty_mat()
+    }
+    let ans = blood_nn.matrix.create_mat(y_actual.rows, y_actual.cols)
+    mse_derivative_into(y_predicted, y_actual, mut ans)
+    ans
+}
+
+pub fn mae_direct(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 {
+    let n: u64 = y_actual.data.len()
+    let total: f32 = 0.0
+    for i in 0..n {
+        total += std.f32.abs(y_predicted.data[i] - y_actual.data[i])
+    }
+    total / n.to_f32()
+}
+
+pub fn mae(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for mae calculation")
+        return 1.0
+    }
+    mae_direct(y_predicted, y_actual)
+}
+
+pub fn mae_derivative_into(
+    y_predicted: blood_nn.matrix.Matrix,
+    y_actual: blood_nn.matrix.Matrix,
+    mut out: blood_nn.matrix.Matrix,
+) {
+    let n: u64 = y_actual.data.len()
+    let inv_n: f32 = 1.0 / n.to_f32()
+    for i in 0..n {
+        let e: f32 = y_predicted.data[i] - y_actual.data[i]
+        let sign: f32 = if e > 0.0 { 1.0 } else if e < 0.0 { -1.0 } else { 0.0 }
+        out.data[i] = sign * inv_n
+    }
+}
+
+pub fn mae_derivative(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> blood_nn.matrix.Matrix needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for mae calculation")
+        return blood_nn.matrix.empty_mat()
+    }
+    let ans = blood_nn.matrix.create_mat(y_actual.rows, y_actual.cols)
+    mae_derivative_into(y_predicted, y_actual, mut ans)
+    ans
+}
+
+pub fn huber_direct(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 {
+    let delta: f32 = 1.0
+    let n: u64 = y_actual.data.len()
+    let total: f32 = 0.0
+    for i in 0..n {
+        let e: f32 = y_predicted.data[i] - y_actual.data[i]
+        let ae: f32 = std.f32.abs(e)
+        total += if ae <= delta { 0.5 * e * e } else { delta * (ae - 0.5 * delta) }
+    }
+    total / n.to_f32()
+}
+
+pub fn huber(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for huber calculation")
+        return 1.0
+    }
+    huber_direct(y_predicted, y_actual)
+}
+
+pub fn huber_derivative_into(
+    y_predicted: blood_nn.matrix.Matrix,
+    y_actual: blood_nn.matrix.Matrix,
+    mut out: blood_nn.matrix.Matrix,
+) {
+    let delta: f32 = 1.0
+    let n: u64 = y_actual.data.len()
+    let inv_n: f32 = 1.0 / n.to_f32()
+    for i in 0..n {
+        let e: f32 = y_predicted.data[i] - y_actual.data[i]
+        if std.f32.abs(e) <= delta {
+            out.data[i] = e * inv_n
+        } else {
+            let sign: f32 = if e > 0.0 { 1.0 } else { -1.0 }
+            out.data[i] = delta * sign * inv_n
+        }
+    }
+}
+
+pub fn huber_derivative(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> blood_nn.matrix.Matrix needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for huber calculation")
+        return blood_nn.matrix.empty_mat()
+    }
+    let ans = blood_nn.matrix.create_mat(y_actual.rows, y_actual.cols)
+    huber_derivative_into(y_predicted, y_actual, mut ans)
+    ans
+}
+
+// NOT wired into LossId/train() yet -- keep for later (matches C project).
+pub fn binary_cross_entropy(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> f32 needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for binary_cross_entropy calculation")
+        return 1.0
+    }
+    let eps: f32 = 0.0000001
+    let n: u64 = y_actual.data.len()
+    let total: f32 = 0.0
+    for i in 0..n {
+        let p: f32 = y_predicted.data[i]
+        if p < eps { p = eps }
+        if p > 1.0 - eps { p = 1.0 - eps }
+        let y: f32 = y_actual.data[i]
+        total += -(y * std.f32.ln(p) + (1.0 - y) * std.f32.ln(1.0 - p))
+    }
+    total / n.to_f32()
+}
+
+pub fn binary_cross_entropy_derivative(y_predicted: blood_nn.matrix.Matrix, y_actual: blood_nn.matrix.Matrix) -> blood_nn.matrix.Matrix needs { std.sys.Stdio } {
+    if y_actual.cols != y_predicted.cols || y_actual.rows != y_predicted.rows {
+        std.sys.Stdio.eprintln("ERROR : Invlaid argument matrices for binary_cross_entropy calculation")
+        return blood_nn.matrix.empty_mat()
+    }
+    let eps: f32 = 0.0000001
+    let n: u64 = y_actual.data.len()
+    let inv_n: f32 = 1.0 / n.to_f32()
+    let ans = blood_nn.matrix.create_mat(y_predicted.rows, y_predicted.cols)
+    for i in 0..n {
+        let p: f32 = y_predicted.data[i]
+        if p < eps { p = eps }
+        if p > 1.0 - eps { p = 1.0 - eps }
+        let y: f32 = y_actual.data[i]
+        ans.data[i] = ((p - y) / (p * (1.0 - p))) * inv_n
+    }
+    ans
+}
+
+pub fn eval_loss_direct(
+    id: LossId,
+    y_predicted: blood_nn.matrix.Matrix,
+    y_actual: blood_nn.matrix.Matrix,
+) -> f32 {
+    match id {
+        .Mse => mse_direct(y_predicted, y_actual)
+        .Mae => mae_direct(y_predicted, y_actual)
+        .Huber => huber_direct(y_predicted, y_actual)
+    }
+}
+
+pub fn eval_loss_derivative_into(
+    id: LossId,
+    y_predicted: blood_nn.matrix.Matrix,
+    y_actual: blood_nn.matrix.Matrix,
+    mut out: blood_nn.matrix.Matrix,
+) {
+    match id {
+        .Mse => mse_derivative_into(y_predicted, y_actual, mut out)
+        .Mae => mae_derivative_into(y_predicted, y_actual, mut out)
+        .Huber => huber_derivative_into(y_predicted, y_actual, mut out)
+    }
+}

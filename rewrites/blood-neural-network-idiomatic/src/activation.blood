@@ -1,0 +1,101 @@
+namespace blood_nn.activation
+
+@derive(Copy, Eq)
+pub enum ActivationId {
+    Sigmoid
+    Relu
+    Tanh
+    Linear
+    LeakyRelu
+}
+
+pub fn activation_id_to_i32(id: ActivationId) -> i32 {
+    match id {
+        .Sigmoid => 0
+        .Relu => 1
+        .Tanh => 2
+        .Linear => 3
+        .LeakyRelu => 4
+    }
+}
+
+pub fn activation_id_from_i32(raw: i32) -> Option<ActivationId> {
+    if raw == 0 {
+        .Some(.Sigmoid)
+    } else if raw == 1 {
+        .Some(.Relu)
+    } else if raw == 2 {
+        .Some(.Tanh)
+    } else if raw == 3 {
+        .Some(.Linear)
+    } else if raw == 4 {
+        .Some(.LeakyRelu)
+    } else {
+        .None
+    }
+}
+
+pub fn no_activation(a: f32) -> f32 {
+    a
+}
+
+pub fn no_activ_derivative(_a: f32) -> f32 {
+    1.0
+}
+
+pub fn sigmoid_activation(a: f32) -> f32 {
+    1.0 / (1.0 + std.f32.exp(-a))
+}
+
+pub fn sigmoid_derivative(a: f32) -> f32 {
+    let e: f32 = std.f32.exp(-a)
+    let denom: f32 = 1.0 + e
+    e / (denom * denom)
+}
+
+pub fn relu_activation(a: f32) -> f32 {
+    if a > 0.0 { a } else { 0.0 }
+}
+
+pub fn relu_derivative(a: f32) -> f32 {
+    if a > 0.0 { 1.0 } else { 0.0 }
+}
+
+pub fn leaky_relu_activation(a: f32) -> f32 {
+    if a > 0.0 { a } else { 0.01 * a }
+}
+
+pub fn leaky_relu_derivative(a: f32) -> f32 {
+    if a > 0.0 { 1.0 } else { 0.01 }
+}
+
+pub fn tanh_activation(a: f32) -> f32 {
+    let ep: f32 = std.f32.exp(a)
+    let em: f32 = std.f32.exp(-a)
+    (ep - em) / (ep + em)
+}
+
+pub fn tanh_derivative(a: f32) -> f32 {
+    let sum: f32 = std.f32.exp(a) + std.f32.exp(-a)
+    4.0 / (sum * sum)
+}
+
+pub fn apply_activation(id: ActivationId, a: f32) -> f32 {
+    match id {
+        .Sigmoid => sigmoid_activation(a)
+        .Relu => relu_activation(a)
+        .Tanh => tanh_activation(a)
+        .Linear => a
+        .LeakyRelu => leaky_relu_activation(a)
+    }
+}
+
+pub fn apply_derivative(id: ActivationId, a: f32) -> f32 {
+    match id {
+        .Sigmoid => sigmoid_derivative(a)
+        .Relu => relu_derivative(a)
+        .Tanh => tanh_derivative(a)
+        .Linear => 1.0
+        .LeakyRelu => leaky_relu_derivative(a)
+    }
+}

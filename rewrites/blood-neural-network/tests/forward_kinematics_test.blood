@@ -1,0 +1,82 @@
+namespace blood_nn.forward_kinematics_test
+
+priv fn run() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rng = std.rand.seeded(std.sys.Clock.now())
+
+    let .Some(train_csv) = blood_nn.csv.read_csv("data/forward_kinematics/train.csv", true) else {
+        std.sys.Stdio.eprintln("run scripts/generate_forward_kinematics.py first")
+        return 1
+    }
+    let .Some(train_ds) = blood_nn.csv.csv_to_dataset(train_csv, 2, 2) else {
+        return 1
+    }
+
+    let .Some(test_csv) = blood_nn.csv.read_csv("data/forward_kinematics/test.csv", true) else {
+        std.sys.Stdio.eprintln("run scripts/generate_forward_kinematics.py first")
+        return 1
+    }
+    let .Some(test_ds) = blood_nn.csv.csv_to_dataset(test_csv, 2, 2) else {
+        return 1
+    }
+
+    std.sys.Stdio.write_out("train examples: ${train_ds.num_examples}, test examples: ${test_ds.num_examples}\n")?
+
+    let nn = blood_nn.model.create_neural_network()
+    let l1 = blood_nn.layer.create_dense_layer(2, 16, blood_nn.activation.relu_activation, blood_nn.activation.relu_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l1)
+    let l2 = blood_nn.layer.create_dense_layer(16, 16, blood_nn.activation.relu_activation, blood_nn.activation.relu_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l2)
+    let l3 = blood_nn.layer.create_dense_layer(16, 2, blood_nn.activation.no_activation, blood_nn.activation.no_activ_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l3)
+
+    let model = blood_nn.trainer.create_trained_model(move nn)
+    blood_nn.trainer.normalize_dataset(mut train_ds, mut model)
+
+    let dl = blood_nn.dataloader.create_dataloader(train_ds, 16, mut rng)
+    blood_nn.trainer.train(mut model, train_ds, mut dl, 3000, 0.02, .Mse, mut rng)?
+
+    std.sys.Stdio.write_out("\nTesting on held-out set:\n")?
+    let total_x_error: f32 = 0.0
+    let total_y_error: f32 = 0.0
+    let i: i32 = 0
+    while i < test_ds.num_examples {
+        let ui: u64 = i.to_u64()
+        let predicted = blood_nn.trainer.predict(mut model, test_ds.inputs[ui])
+        let expected_x: f32 = blood_nn.matrix.mat_at(test_ds.outputs[ui], 0, 0)
+        let expected_y: f32 = blood_nn.matrix.mat_at(test_ds.outputs[ui], 1, 0)
+        let pred_x: f32 = blood_nn.matrix.mat_at(predicted, 0, 0)
+        let pred_y: f32 = blood_nn.matrix.mat_at(predicted, 1, 0)
+        let x_error: f32 = std.f32.abs(pred_x - expected_x)
+        let y_error: f32 = std.f32.abs(pred_y - expected_y)
+        total_x_error += x_error
+        total_y_error += y_error
+
+        if i < 10 {
+            let a1_s = std.text.fmt_f32_fixed(blood_nn.matrix.mat_at(test_ds.inputs[ui], 0, 0), 2)
+            let a2_s = std.text.fmt_f32_fixed(blood_nn.matrix.mat_at(test_ds.inputs[ui], 1, 0), 2)
+            let px_s = std.text.fmt_f32_fixed(pred_x, 3)
+            let py_s = std.text.fmt_f32_fixed(pred_y, 3)
+            let ex_s = std.text.fmt_f32_fixed(expected_x, 3)
+            let ey_s = std.text.fmt_f32_fixed(expected_y, 3)
+            let xe_s = std.text.fmt_f32_fixed(x_error, 3)
+            let ye_s = std.text.fmt_f32_fixed(y_error, 3)
+            std.sys.Stdio.write_out(
+                "a1=$a1_s a2=$a2_s: predicted=($px_s,$py_s) expected=($ex_s,$ey_s) abs_error=($xe_s,$ye_s)\n",
+            )?
+        }
+        i += 1
+    }
+    let avg_x = std.text.fmt_f32_fixed(total_x_error / test_ds.num_examples.to_f32(), 4)
+    let avg_y = std.text.fmt_f32_fixed(total_y_error / test_ds.num_examples.to_f32(), 4)
+    std.sys.Stdio.write_out("\naverage test error: x=$avg_x y=$avg_y over ${test_ds.num_examples} held-out examples\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

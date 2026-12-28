@@ -1,0 +1,171 @@
+namespace blood_nn.csv_test
+
+@derive(Copy)
+priv struct Counters {
+    passed: i32
+    failed: i32
+}
+
+priv fn check(mut c: Counters, cond: bool, name: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if cond {
+        std.sys.Stdio.write_out("  PASS: $name\n")?
+        c.passed += 1
+    } else {
+        std.sys.Stdio.write_out("  FAIL: $name\n")?
+        c.failed += 1
+    }
+}
+
+priv fn test_round_trip(mut c: Counters) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n--- test: write-then-read round trip ---\n")?
+
+    let csv = blood_nn.csv.create_csv(3, 4)
+    csv.has_header = true
+    csv.header = ["area", "beds", "baths", "price"]
+
+    blood_nn.csv.csv_set(mut csv, 0, 0, 1500.0)
+    blood_nn.csv.csv_set(mut csv, 0, 1, 3.0)
+    blood_nn.csv.csv_set(mut csv, 0, 2, 2.0)
+    blood_nn.csv.csv_set(mut csv, 0, 3, 300000.0)
+
+    blood_nn.csv.csv_set(mut csv, 1, 0, 2000.0)
+    blood_nn.csv.csv_set(mut csv, 1, 1, 4.0)
+    blood_nn.csv.csv_set(mut csv, 1, 2, 2.5)
+    blood_nn.csv.csv_set(mut csv, 1, 3, 450000.0)
+
+    blood_nn.csv.csv_set(mut csv, 2, 0, 800.0)
+    blood_nn.csv.csv_set(mut csv, 2, 1, 1.0)
+    blood_nn.csv.csv_set(mut csv, 2, 2, 1.0)
+    blood_nn.csv.csv_set(mut csv, 2, 3, 150000.0)
+
+    blood_nn.csv.write_csv(csv, "test_round_trip.csv")
+
+    let loaded_opt = blood_nn.csv.read_csv("test_round_trip.csv", true)
+    check(mut c, loaded_opt.is_some(), "file loaded")?
+    if loaded_opt is .Some(loaded) {
+        check(mut c, loaded.rows == 3, "rows == 3")?
+        check(mut c, loaded.cols == 4, "cols == 4")?
+        check(mut c, loaded.has_header, "has_header == 1")?
+        check(mut c, loaded.header[0] == "area", "header[0] == area")?
+        check(mut c, loaded.header[3] == "price", "header[3] == price")?
+        check(mut c, blood_nn.csv.csv_at(loaded, 0, 0) == 1500.0, "data[0][0] == 1500")?
+        check(mut c, blood_nn.csv.csv_at(loaded, 1, 2) == 2.5, "data[1][2] == 2.5")?
+        check(mut c, blood_nn.csv.csv_at(loaded, 2, 3) == 150000.0, "data[2][3] == 150000")?
+
+        std.sys.Stdio.write_out("  loaded csv:\n")?
+        blood_nn.csv.print_csv(loaded)?
+    }
+
+    std.sys.Fs.remove("test_round_trip.csv")?
+}
+
+priv fn test_no_header(mut c: Counters) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n--- test: read without header ---\n")?
+
+    std.sys.write_text("test_no_header.csv", "1,2,3\n4,5,6\n7,8,9\n")?
+
+    let csv_opt = blood_nn.csv.read_csv("test_no_header.csv", false)
+    check(mut c, csv_opt.is_some(), "file loaded")?
+    if csv_opt is .Some(csv) {
+        check(mut c, csv.rows == 3, "rows == 3")?
+        check(mut c, csv.cols == 3, "cols == 3")?
+        check(mut c, !csv.has_header, "has_header == 0")?
+        check(mut c, csv.header.is_empty(), "header == NULL")?
+        check(mut c, blood_nn.csv.csv_at(csv, 0, 0) == 1.0, "data[0][0] == 1")?
+        check(mut c, blood_nn.csv.csv_at(csv, 2, 2) == 9.0, "data[2][2] == 9")?
+    }
+
+    std.sys.Fs.remove("test_no_header.csv")?
+}
+
+priv fn test_csv_to_dataset(mut c: Counters) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n--- test: csv_to_dataset ---\n")?
+
+    let csv = blood_nn.csv.create_csv(10, 5)
+    let r: i32 = 0
+    while r < 10 {
+        let col: i32 = 0
+        while col < 5 {
+            blood_nn.csv.csv_set(mut csv, r, col, (r * 10 + col).to_f32())
+            col += 1
+        }
+        r += 1
+    }
+
+    let ds_opt = blood_nn.csv.csv_to_dataset(csv, 3, 2)
+    check(mut c, ds_opt.is_some(), "dataset created")?
+    if ds_opt is .Some(ds) {
+        check(mut c, ds.num_examples == 10, "num_examples == 10")?
+        check(mut c, ds.input_size == 3, "input_size == 3")?
+        check(mut c, ds.output_size == 2, "output_size == 2")?
+
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[0], 0, 0) == 0.0, "inputs[0][0] == col0 val")?
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[0], 1, 0) == 1.0, "inputs[0][1] == col1 val")?
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[0], 2, 0) == 2.0, "inputs[0][2] == col2 val")?
+        check(mut c, blood_nn.matrix.mat_at(ds.outputs[0], 0, 0) == 3.0, "outputs[0][0] == col3 val")?
+        check(mut c, blood_nn.matrix.mat_at(ds.outputs[0], 1, 0) == 4.0, "outputs[0][1] == col4 val")?
+
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[9], 0, 0) == 90.0, "inputs[9][0] == row9 col0")?
+        check(mut c, blood_nn.matrix.mat_at(ds.outputs[9], 1, 0) == 94.0, "outputs[9][1] == row9 col4")?
+    }
+}
+
+priv fn test_skipped_columns(mut c: Counters) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n--- test: csv_to_dataset with skipped middle columns ---\n")?
+
+    let csv = blood_nn.csv.create_csv(3, 6)
+    let r: i32 = 0
+    while r < 3 {
+        let col: i32 = 0
+        while col < 6 {
+            blood_nn.csv.csv_set(mut csv, r, col, (r * 10 + col).to_f32())
+            col += 1
+        }
+        r += 1
+    }
+
+    let ds_opt = blood_nn.csv.csv_to_dataset(csv, 2, 1)
+    check(mut c, ds_opt.is_some(), "dataset created")?
+    if ds_opt is .Some(ds) {
+        check(mut c, ds.input_size == 2, "input_size == 2")?
+        check(mut c, ds.output_size == 1, "output_size == 1")?
+
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[0], 0, 0) == 0.0, "input col 0")?
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[0], 1, 0) == 1.0, "input col 1")?
+        check(mut c, blood_nn.matrix.mat_at(ds.outputs[0], 0, 0) == 5.0, "output from last col (5)")?
+        check(mut c, blood_nn.matrix.mat_at(ds.inputs[2], 0, 0) == 20.0, "row2 input col 0")?
+        check(mut c, blood_nn.matrix.mat_at(ds.outputs[2], 0, 0) == 25.0, "row2 output from last col")?
+    }
+}
+
+priv fn test_errors(mut c: Counters) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n--- test: error cases ---\n")?
+
+    let bad = blood_nn.csv.read_csv("nonexistent_file.csv", true)
+    check(mut c, bad.is_none(), "nonexistent file returns NULL")?
+
+    let csv = blood_nn.csv.create_csv(5, 4)
+    let ds = blood_nn.csv.csv_to_dataset(csv, 10, 10)
+    check(mut c, ds.is_none(), "input_cols + output_cols > cols returns NULL")?
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let c = Counters { passed: 0, failed: 0 }
+    test_round_trip(mut c)?
+    test_no_header(mut c)?
+    test_csv_to_dataset(mut c)?
+    test_skipped_columns(mut c)?
+    test_errors(mut c)?
+
+    std.sys.Stdio.write_out("\n=== ${c.passed} passed, ${c.failed} failed ===\n")?
+    if c.failed > 0 { 1 } else { 0 }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

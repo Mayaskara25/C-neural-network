@@ -1,0 +1,111 @@
+namespace blood_nn.layer
+
+pub struct DenseLayer {
+    pub weights: blood_nn.matrix.Matrix
+    pub bias: blood_nn.matrix.Matrix
+    pub output: blood_nn.matrix.Matrix
+    pub input: blood_nn.matrix.Matrix
+    pub z: blood_nn.matrix.Matrix
+    pub delta: blood_nn.matrix.Matrix
+    pub dw: blood_nn.matrix.Matrix
+    pub db: blood_nn.matrix.Matrix
+    pub dx: blood_nn.matrix.Matrix
+    pub accumulated_dw: blood_nn.matrix.Matrix
+    pub accumulated_db: blood_nn.matrix.Matrix
+    pub activation: fn(f32) -> f32
+    pub activation_derivative: fn(f32) -> f32
+}
+
+priv fn is_relu_activation(f: fn(f32) -> f32) -> bool {
+    f(-1.0) == 0.0 && f(0.0) == 0.0 && f(1.0) == 1.0 && f(-2.0) == 0.0
+}
+
+pub fn create_dense_layer(
+    input_size: i32,
+    output_size: i32,
+    activation: fn(f32) -> f32,
+    activation_derivative: fn(f32) -> f32,
+    mut rng: std.rand.Rng,
+) -> DenseLayer {
+    let weights = blood_nn.matrix.create_mat(output_size, input_size)
+    let bias = blood_nn.matrix.create_mat(output_size, 1)
+    let input = blood_nn.matrix.create_mat(input_size, 1)
+    let output = blood_nn.matrix.create_mat(output_size, 1)
+    let z = blood_nn.matrix.create_mat(output_size, 1)
+
+    if is_relu_activation(activation) {
+        blood_nn.matrix.he_init_mat(mut weights, input.rows, mut rng)
+    } else {
+        blood_nn.matrix.xavier_init_mat(mut weights, input.rows, mut rng)
+    }
+    blood_nn.matrix.zero_mat(mut bias)
+
+    DenseLayer {
+        weights: move weights
+        bias: move bias
+        output: move output
+        input: move input
+        z: move z
+        delta: blood_nn.matrix.empty_mat()
+        dw: blood_nn.matrix.empty_mat()
+        db: blood_nn.matrix.empty_mat()
+        dx: blood_nn.matrix.empty_mat()
+        accumulated_dw: blood_nn.matrix.empty_mat()
+        accumulated_db: blood_nn.matrix.empty_mat()
+        activation
+        activation_derivative
+    }
+}
+
+pub fn forward_pass(input: blood_nn.matrix.Matrix, mut layer: DenseLayer) needs { std.sys.Stdio } {
+    layer.input = blood_nn.matrix.copy_mat(input)
+    let temp = blood_nn.matrix.mul_mat(layer.weights, layer.input)
+    layer.z = blood_nn.matrix.add_mat(temp, layer.bias)
+    let act = layer.activation
+    layer.output = blood_nn.matrix.other_op_mat(layer.z, act)
+}
+
+pub fn backward_pass(upstream_gradient: blood_nn.matrix.Matrix, mut layer: DenseLayer) needs { std.sys.Stdio } {
+    // for delta
+    let deriv = layer.activation_derivative
+    let act_deriv = blood_nn.matrix.other_op_mat(layer.z, deriv)
+    layer.delta = blood_nn.matrix.elemul_mat(upstream_gradient, act_deriv)
+    // for dW
+    let x_t = blood_nn.matrix.transpose_mat(layer.input)
+    layer.dw = blood_nn.matrix.mul_mat(layer.delta, x_t)
+    // for db
+    layer.db = blood_nn.matrix.copy_mat(layer.delta)
+    // for dx
+    let weight_t = blood_nn.matrix.transpose_mat(layer.weights)
+    layer.dx = blood_nn.matrix.mul_mat(weight_t, layer.delta)
+}
+
+pub fn zero_accumulators(mut layer: DenseLayer) {
+    if layer.accumulated_dw.data.is_empty() {
+        layer.accumulated_db = blood_nn.matrix.create_mat(layer.bias.rows, 1)
+        layer.accumulated_dw = blood_nn.matrix.create_mat(layer.weights.rows, layer.weights.cols)
+    }
+    blood_nn.matrix.zero_mat(mut layer.accumulated_db)
+    blood_nn.matrix.zero_mat(mut layer.accumulated_dw)
+}
+
+pub fn accumulate_gradients(mut layer: DenseLayer) {
+    let i: i32 = 0
+    while i < layer.dw.rows {
+        let j: i32 = 0
+        while j < layer.dw.cols {
+            let cur: f32 = blood_nn.matrix.mat_at(layer.accumulated_dw, i, j)
+            let add: f32 = blood_nn.matrix.mat_at(layer.dw, i, j)
+            blood_nn.matrix.mat_set(mut layer.accumulated_dw, i, j, cur + add)
+            j += 1
+        }
+        i += 1
+    }
+    let r: i32 = 0
+    while r < layer.db.rows {
+        let cur: f32 = blood_nn.matrix.mat_at(layer.accumulated_db, r, 0)
+        let add: f32 = blood_nn.matrix.mat_at(layer.db, r, 0)
+        blood_nn.matrix.mat_set(mut layer.accumulated_db, r, 0, cur + add)
+        r += 1
+    }
+}

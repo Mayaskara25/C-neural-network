@@ -1,0 +1,63 @@
+namespace blood_nn.dataloader
+
+@derive(Copy, Eq)
+pub struct BatchRange {
+    pub start: u64
+    pub end: u64
+    pub size: i32
+}
+
+pub struct DataLoader {
+    pub num_examples: i32
+    pub batch_size: i32
+    pub current_pos: i32
+    pub indices: Vec<u64>
+}
+
+priv fn shuffle(mut dl: DataLoader, mut rng: std.rand.Rng) {
+    if dl.num_examples <= 1 {
+        return
+    }
+    let i: u64 = (dl.num_examples - 1).to_u64()
+    while i > 0 {
+        let j: u64 = rng.below(i + 1)
+        let temp: u64 = dl.indices[i]
+        dl.indices[i] = dl.indices[j]
+        dl.indices[j] = temp
+        i -= 1
+    }
+}
+
+pub fn create_dataloader(ds: blood_nn.dataset.Dataset, batch_size: i32, mut rng: std.rand.Rng) -> DataLoader {
+    let n: u64 = ds.num_examples.to_u64()
+    let indices: Vec<u64> = Vec.with_capacity(n)
+    for i in 0..n {
+        indices.push(i)
+    }
+    let dl = DataLoader {
+        num_examples: ds.num_examples
+        batch_size
+        current_pos: 0
+        indices: move indices
+    }
+    shuffle(mut dl, mut rng)
+    dl
+}
+
+pub fn reset_dataloader(mut dl: DataLoader, mut rng: std.rand.Rng) {
+    dl.current_pos = 0
+    shuffle(mut dl, mut rng)
+}
+
+pub fn has_next_batch(dl: DataLoader) -> bool {
+    dl.current_pos < dl.num_examples
+}
+
+/// Zero-allocation batch cursor returning the index range inside `dl.indices`.
+pub fn next_batch_range(mut dl: DataLoader) -> BatchRange {
+    let remaining: i32 = dl.num_examples - dl.current_pos
+    let size: i32 = if remaining < dl.batch_size { remaining } else { dl.batch_size }
+    let start: u64 = dl.current_pos.to_u64()
+    dl.current_pos += size
+    BatchRange { start, end: start + size.to_u64(), size }
+}

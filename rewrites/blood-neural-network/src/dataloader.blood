@@ -1,0 +1,68 @@
+namespace blood_nn.dataloader
+
+pub struct Batch {
+    pub indices: Vec<i32>
+    pub size: i32
+}
+
+pub struct DataLoader {
+    pub num_examples: i32
+    pub batch_size: i32
+    pub current_pos: i32
+    pub indices: Vec<i32>
+}
+
+priv fn shuffle(mut dl: DataLoader, mut rng: std.rand.Rng) {
+    if dl.num_examples <= 1 {
+        return
+    }
+    let i: i32 = dl.num_examples - 1
+    while i > 0 {
+        let j: i32 = rng.below((i + 1).to_u64()).to_i32()
+        let ui: u64 = i.to_u64()
+        let uj: u64 = j.to_u64()
+        let temp: i32 = dl.indices[ui]
+        dl.indices[ui] = dl.indices[uj]
+        dl.indices[uj] = temp
+        i -= 1
+    }
+}
+
+pub fn create_dataloader(ds: blood_nn.dataset.Dataset, batch_size: i32, mut rng: std.rand.Rng) -> DataLoader {
+    let indices: Vec<i32> = Vec.with_capacity(ds.num_examples.to_u64())
+    let i: i32 = 0
+    while i < ds.num_examples {
+        indices.push(i)
+        i += 1
+    }
+    let dl = DataLoader {
+        num_examples: ds.num_examples
+        batch_size
+        current_pos: 0
+        indices: move indices
+    }
+    shuffle(mut dl, mut rng)
+    dl
+}
+
+pub fn reset_dataloader(mut dl: DataLoader, mut rng: std.rand.Rng) {
+    dl.current_pos = 0
+    shuffle(mut dl, mut rng)
+}
+
+pub fn has_next_batch(dl: DataLoader) -> bool {
+    dl.current_pos < dl.num_examples
+}
+
+pub fn next_batch(mut dl: DataLoader) -> Batch {
+    let remaining: i32 = dl.num_examples - dl.current_pos
+    let size: i32 = if remaining < dl.batch_size { remaining } else { dl.batch_size }
+    let indices: Vec<i32> = Vec.with_capacity(size.to_u64())
+    let i: i32 = 0
+    while i < size {
+        indices.push(dl.indices[(dl.current_pos + i).to_u64()])
+        i += 1
+    }
+    dl.current_pos += size
+    Batch { indices: move indices, size }
+}

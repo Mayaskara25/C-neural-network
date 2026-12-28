@@ -1,0 +1,309 @@
+namespace blood_nn.trainer
+
+pub struct TrainedModel {
+    pub network: blood_nn.model.NeuralNetwork
+    pub input_max: blood_nn.matrix.Matrix
+    pub output_max: blood_nn.matrix.Matrix
+    pub norm_buf: blood_nn.matrix.Matrix
+    pub grad_buf: blood_nn.matrix.Matrix
+}
+
+const MODEL_MAGIC: i32 = 0xFAFF
+
+pub fn create_trained_model(move network: blood_nn.model.NeuralNetwork) -> TrainedModel {
+    let out_rows: i32 = if network.num_of_layers > 0 {
+        network.layers[(network.num_of_layers - 1).to_u64()].weights.rows
+    } else {
+        0
+    }
+    let in_rows: i32 = if network.num_of_layers > 0 {
+        network.layers[0].weights.cols
+    } else {
+        0
+    }
+    TrainedModel {
+        network: move network
+        input_max: blood_nn.matrix.empty_mat()
+        output_max: blood_nn.matrix.empty_mat()
+        norm_buf: blood_nn.matrix.create_mat(in_rows, 1)
+        grad_buf: blood_nn.matrix.create_mat(out_rows, 1)
+    }
+}
+
+pub fn normalize_dataset(mut ds: blood_nn.dataset.Dataset, mut model: TrainedModel) {
+    model.input_max = blood_nn.matrix.create_mat(ds.input_size, 1)
+    model.output_max = blood_nn.matrix.create_mat(ds.output_size, 1)
+    model.norm_buf = blood_nn.matrix.create_mat(ds.input_size, 1)
+    model.grad_buf = blood_nn.matrix.create_mat(ds.output_size, 1)
+
+    let n_ex: u64 = ds.num_examples.to_u64()
+    let in_n: u64 = ds.input_size.to_u64()
+    let out_n: u64 = ds.output_size.to_u64()
+
+    for i in 0..n_ex {
+        for r in 0..in_n {
+            let val: f32 = std.f32.abs(ds.inputs[i].data[r])
+            if val > model.input_max.data[r] {
+                model.input_max.data[r] = val
+            }
+        }
+        for r in 0..out_n {
+            let val: f32 = std.f32.abs(ds.outputs[i].data[r])
+            if val > model.output_max.data[r] {
+                model.output_max.data[r] = val
+            }
+        }
+    }
+
+    for r in 0..in_n {
+        if model.input_max.data[r] == 0.0 {
+            model.input_max.data[r] = 1.0
+        }
+    }
+    for r in 0..out_n {
+        if model.output_max.data[r] == 0.0 {
+            model.output_max.data[r] = 1.0
+        }
+    }
+
+    for i in 0..n_ex {
+        for r in 0..in_n {
+            ds.inputs[i].data[r] /= model.input_max.data[r]
+        }
+        for r in 0..out_n {
+            ds.outputs[i].data[r] /= model.output_max.data[r]
+        }
+    }
+}
+
+/// Zero-allocation single epoch of mini-batch SGD + full-dataset loss evaluation.
+pub fn train_one_epoch(
+    mut model: TrainedModel,
+    ds: blood_nn.dataset.Dataset,
+    mut dl: blood_nn.dataloader.DataLoader,
+    lr: f32,
+    loss_id: blood_nn.loss.LossId,
+    mut rng: std.rand.Rng,
+) -> f32 {
+    blood_nn.dataloader.reset_dataloader(mut dl, mut rng)
+    while blood_nn.dataloader.has_next_batch(dl) {
+        let br = blood_nn.dataloader.next_batch_range(mut dl)
+        blood_nn.model.zero_network_accumulators(mut model.network)
+        for p in br.start..br.end {
+            let idx: u64 = dl.indices[p]
+            let output = blood_nn.model.forward_network(ds.inputs[idx], mut model.network)
+            blood_nn.loss.eval_loss_derivative_into(loss_id, output, ds.outputs[idx], mut model.grad_buf)
+            blood_nn.model.backward_and_accumulate_network(model.grad_buf, mut model.network)
+        }
+        blood_nn.model.update_weights_batch(mut model.network, lr, br.size)
+    }
+    let total_loss: f32 = 0.0
+    let n_ex: u64 = ds.num_examples.to_u64()
+    for i in 0..n_ex {
+        let out = blood_nn.model.forward_network(ds.inputs[i], mut model.network)
+        total_loss += blood_nn.loss.eval_loss_direct(loss_id, out, ds.outputs[i])
+    }
+    total_loss / ds.num_examples.to_f32()
+}
+
+priv fn fmt_pct_3(pct: i32) -> str {
+    if pct < 10 {
+        "  $pct"
+    } else if pct < 100 {
+        " $pct"
+    } else {
+        "$pct"
+    }
+}
+
+priv fn print_bar(epoch: i32, total: i32, loss: f32) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bar_width: i32 = 40
+    let ratio: f32 = (epoch + 1).to_f32() / total.to_f32()
+    let filled: i32 = (ratio * bar_width.to_f32()).to_i32()
+    let pct: i32 = (ratio * 100.0).to_i32()
+
+    let line: str = "\r  ["
+    let i: i32 = 0
+    while i < bar_width {
+        if i < filled {
+            line.push("#")
+        } else {
+            line.push(".")
+        }
+        i += 1
+    }
+    let pct_s = fmt_pct_3(pct)
+    let loss_s = std.text.fmt_f32_fixed(loss, 6)
+    line.push("]  $pct_s%  epoch ${epoch + 1}/$total  loss: $loss_s")
+    std.sys.Stdio.write_out(line)?
+}
+
+pub fn train(
+    mut model: TrainedModel,
+    ds: blood_nn.dataset.Dataset,
+    mut dl: blood_nn.dataloader.DataLoader,
+    epoches: i32,
+    lr: f32,
+    loss_id: blood_nn.loss.LossId,
+    mut rng: std.rand.Rng,
+) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let num_layers: i32 = model.network.num_of_layers
+    let lr_s = std.text.fmt_f32_fixed(lr, 4)
+    std.sys.Stdio.write_out(
+        "train: $num_layers layers, ${ds.num_examples} examples, batch_size=${dl.batch_size}, lr=$lr_s, epochs=$epoches\n",
+    )?
+
+    let loss: f32 = 0.0
+    let epoch: i32 = 0
+    while epoch < epoches {
+        loss = train_one_epoch(mut model, ds, mut dl, lr, loss_id, mut rng)
+        print_bar(epoch, epoches, loss)?
+        epoch += 1
+    }
+    let final_s = std.text.fmt_f32_fixed(loss, 6)
+    std.sys.Stdio.write_out("\ntrain: done, final loss: $final_s\n")?
+}
+
+/// Zero-allocation inference writing denormalized predictions directly into `out`.
+pub fn predict_into(mut model: TrainedModel, x: blood_nn.matrix.Matrix, mut out: blood_nn.matrix.Matrix) {
+    let in_n: u64 = model.input_max.data.len()
+    for i in 0..in_n {
+        model.norm_buf.data[i] = x.data[i] / model.input_max.data[i]
+    }
+    let output = blood_nn.model.forward_network(model.norm_buf, mut model.network)
+    let out_n: u64 = model.output_max.data.len()
+    for i in 0..out_n {
+        out.data[i] = output.data[i] * model.output_max.data[i]
+    }
+}
+
+pub fn predict(mut model: TrainedModel, x: blood_nn.matrix.Matrix) -> blood_nn.matrix.Matrix {
+    let answer = blood_nn.matrix.create_mat(model.output_max.rows, 1)
+    predict_into(mut model, x, mut answer)
+    answer
+}
+
+pub fn save_model(model: TrainedModel, path: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let w = std.bytes.Writer.new()
+    w.push_u32_le(MODEL_MAGIC.to_u32())
+    w.push_u32_le(model.network.num_of_layers.to_u32())
+    w.push_u32_le(model.input_max.rows.to_u32())
+    let in_n: u64 = model.input_max.data.len()
+    for i in 0..in_n {
+        w.push_u32_le(std.f32.to_bits(model.input_max.data[i]))
+    }
+    w.push_u32_le(model.output_max.rows.to_u32())
+    let out_n: u64 = model.output_max.data.len()
+    for j in 0..out_n {
+        w.push_u32_le(std.f32.to_bits(model.output_max.data[j]))
+    }
+    let n_layers: u64 = model.network.num_of_layers.to_u64()
+    for idx in 0..n_layers {
+        let input_size: i32 = model.network.layers[idx].weights.cols
+        let output_size: i32 = model.network.layers[idx].weights.rows
+        let act_id: i32 = blood_nn.activation.activation_id_to_i32(model.network.layers[idx].activation)
+
+        w.push_u32_le(input_size.to_u32())
+        w.push_u32_le(output_size.to_u32())
+        w.push_u32_le(act_id.to_u32())
+
+        let w_len: u64 = model.network.layers[idx].weights.data.len()
+        for wi in 0..w_len {
+            w.push_u32_le(std.f32.to_bits(model.network.layers[idx].weights.data[wi]))
+        }
+        let b_len: u64 = model.network.layers[idx].bias.data.len()
+        for bi in 0..b_len {
+            w.push_u32_le(std.f32.to_bits(model.network.layers[idx].bias.data[bi]))
+        }
+    }
+
+    let bytes = std.bytes.Writer.into_vec(move w)
+    std.sys.Fs.write(path, bytes) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln(" error : could not open file to save model")
+            return
+        }
+    }
+    std.sys.Stdio.write_out("model saved\n")?
+}
+
+priv fn read_i32_checked(mut r: std.bytes.Reader) -> Option<i32> needs { std.sys.Stdio } {
+    let .Some(v) = r.i32_le() else {
+        std.sys.Stdio.eprintln(" error : model file truncated or corrupt")
+        return .None
+    }
+    .Some(v)
+}
+
+priv fn read_f32s_checked(mut r: std.bytes.Reader, mut dst: Vec<f32>, count: i32) -> bool needs { std.sys.Stdio } {
+    let n: u64 = count.to_u64()
+    for i in 0..n {
+        let .Some(bits) = r.u32_le() else {
+            std.sys.Stdio.eprintln(" error : model file truncated or corrupt")
+            return false
+        }
+        dst[i] = std.f32.from_bits(bits)
+    }
+    true
+}
+
+pub fn load_model(path: str) -> Option<TrainedModel> needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln(" error : could not open file to read model")
+            return .None
+        }
+    }
+    let r = std.bytes.Reader.new(raw)
+
+    let .Some(magic) = read_i32_checked(mut r) else { return .None }
+    if magic != MODEL_MAGIC {
+        std.sys.Stdio.eprintln(" error : invalid model file")
+        return .None
+    }
+
+    let .Some(num_of_layers) = read_i32_checked(mut r) else { return .None }
+    let .Some(input_max_size) = read_i32_checked(mut r) else { return .None }
+    let input_max = blood_nn.matrix.create_mat(input_max_size, 1)
+    if !read_f32s_checked(mut r, mut input_max.data, input_max_size) {
+        return .None
+    }
+
+    let .Some(output_max_size) = read_i32_checked(mut r) else { return .None }
+    let output_max = blood_nn.matrix.create_mat(output_max_size, 1)
+    if !read_f32s_checked(mut r, mut output_max.data, output_max_size) {
+        return .None
+    }
+
+    let nn = blood_nn.model.create_neural_network()
+    let dummy_rng = std.rand.seeded(0)
+    let i: i32 = 0
+    while i < num_of_layers {
+        let .Some(input_size) = read_i32_checked(mut r) else { return .None }
+        let .Some(output_size) = read_i32_checked(mut r) else { return .None }
+        let .Some(raw_act_id) = read_i32_checked(mut r) else { return .None }
+
+        let act_id: blood_nn.activation.ActivationId = match blood_nn.activation.activation_id_from_i32(raw_act_id) {
+            .Some(id) => id
+            .None => {
+                std.sys.Stdio.eprintln("error : unknown activation id $raw_act_id in model file, falling back to linear")
+                .Linear
+            }
+        }
+        let layer = blood_nn.layer.create_dense_layer(input_size, output_size, act_id, mut dummy_rng)
+        if !read_f32s_checked(mut r, mut layer.weights.data, input_size * output_size) {
+            return .None
+        }
+        if !read_f32s_checked(mut r, mut layer.bias.data, output_size) {
+            return .None
+        }
+        blood_nn.model.add_layer(mut nn, move layer)
+        i += 1
+    }
+
+    let model = create_trained_model(move nn)
+    model.input_max = move input_max
+    model.output_max = move output_max
+    std.sys.Stdio.write_out("model loaded from $path\n")?
+    .Some(move model)
+}

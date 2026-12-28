@@ -1,0 +1,55 @@
+namespace blood_nn.backprop_test
+
+priv fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let rng = std.rand.seeded(std.sys.Clock.now())
+    std.sys.Stdio.write_out("input matrix:\n")?
+    let a = blood_nn.matrix.create_mat(3, 1)
+    blood_nn.matrix.input_mat(mut a)
+    blood_nn.matrix.print_mat(a)?
+    std.sys.Stdio.write_out("\n")?
+    std.sys.Stdio.write_out("output matrix:\n")?
+    let o = blood_nn.matrix.create_mat(4, 1)
+    blood_nn.matrix.input_mat(mut o)
+
+    let nn = blood_nn.model.create_neural_network()
+    let l1 = blood_nn.layer.create_dense_layer(3, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l1)
+    let l2 = blood_nn.layer.create_dense_layer(4, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l2)
+    let l3 = blood_nn.layer.create_dense_layer(4, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l3)
+    let l4 = blood_nn.layer.create_dense_layer(4, 4, blood_nn.activation.no_activation, blood_nn.activation.no_activ_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l4)
+
+    let i: i32 = 0
+    while i < 10000 {
+        let output = blood_nn.model.forward_network(a, mut nn)
+        let loss: f32 = blood_nn.loss.mse(output, o)
+        if i % 1000 == 0 {
+            let loss_s = std.text.fmt_f32_fixed(loss, 6)
+            std.sys.Stdio.write_out("loss at round ${i + 1}:$loss_s\n")?
+        }
+        let k = if i == 9999 {
+            blood_nn.matrix.copy_mat(output)
+        } else {
+            blood_nn.matrix.empty_mat()
+        }
+        let loss_grad = blood_nn.loss.mse_derivative(output, o)
+        blood_nn.model.backward_network(loss_grad, mut nn)
+        blood_nn.model.update_weights(mut nn, 0.1)
+        if i == 9999 {
+            blood_nn.matrix.print_mat(k)?
+        }
+        i += 1
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

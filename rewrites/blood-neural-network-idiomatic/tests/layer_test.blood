@@ -1,0 +1,25 @@
+namespace blood_nn.layer_test
+
+priv fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let rng = std.rand.seeded(std.sys.Clock.now())
+    std.sys.Stdio.write_out("input matrix:\n")?
+    let a = blood_nn.matrix.create_mat(3, 1)
+    blood_nn.matrix.input_mat(mut a)
+    blood_nn.matrix.print_mat(a)?
+    std.sys.Stdio.write_out("\n")?
+
+    let layer = blood_nn.layer.create_dense_layer(3, 5, .Sigmoid, mut rng)
+    blood_nn.layer.forward_pass(a, mut layer)
+    blood_nn.matrix.print_mat(layer.output)?
+    std.sys.Stdio.write_out("\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

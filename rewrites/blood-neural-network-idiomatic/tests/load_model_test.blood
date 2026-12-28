@@ -1,0 +1,53 @@
+namespace blood_nn.load_model_test
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(model) = blood_nn.trainer.load_model("house_price_model.bin")? else {
+        std.sys.Stdio.eprintln("run house_price_test first to produce house_price_model.bin")
+        return 1
+    }
+
+    let .Some(test_csv) = blood_nn.csv.read_csv("data/house_price/test.csv", true) else {
+        std.sys.Stdio.eprintln("run scripts/generate_house_prices.py first")
+        return 1
+    }
+    let .Some(test_ds) = blood_nn.csv.csv_to_dataset(test_csv, 3, 1) else {
+        return 1
+    }
+
+    std.sys.Stdio.write_out("test examples: ${test_ds.num_examples}\n")?
+
+    let predicted = blood_nn.matrix.create_mat(1, 1)
+    let total_pct_error: f32 = 0.0
+    let i: i32 = 0
+    while i < test_ds.num_examples {
+        let ui: u64 = i.to_u64()
+        blood_nn.trainer.predict_into(mut model, test_ds.inputs[ui], mut predicted)
+        let expected: f32 = test_ds.outputs[ui].data[0]
+        let pred_val: f32 = predicted.data[0]
+        let pct_error: f32 = std.f32.abs(pred_val - expected) / expected * 100.0
+        total_pct_error += pct_error
+
+        if i < 10 {
+            let s_s = std.text.fmt_f32_fixed(test_ds.inputs[ui].data[0], 0)
+            let r_s = std.text.fmt_f32_fixed(test_ds.inputs[ui].data[1], 0)
+            let a_s = std.text.fmt_f32_fixed(test_ds.inputs[ui].data[2], 0)
+            let p_s = std.text.fmt_f32_fixed(pred_val, 2)
+            let e_s = std.text.fmt_f32_fixed(expected, 2)
+            let err_s = std.text.fmt_f32_fixed(pct_error, 2)
+            std.sys.Stdio.write_out("size=$s_s rooms=$r_s age=$a_s: predicted=$p_s expected=$e_s error=$err_s%\n")?
+        }
+        i += 1
+    }
+    let avg_err = std.text.fmt_f32_fixed(total_pct_error / test_ds.num_examples.to_f32(), 2)
+    std.sys.Stdio.write_out("\naverage test error: $avg_err% over ${test_ds.num_examples} held-out examples\n")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

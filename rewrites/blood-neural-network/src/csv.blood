@@ -1,0 +1,232 @@
+namespace blood_nn.csv
+
+pub struct Csv {
+    pub data: Vec<f32>
+    pub rows: i32
+    pub cols: i32
+    pub header: Vec<str>
+    pub has_header: bool
+}
+
+pub fn csv_at(csv: Csv, r: i32, c: i32) -> f32 {
+    let idx: u64 = (r * csv.cols + c).to_u64()
+    csv.data[idx]
+}
+
+pub fn csv_set(mut csv: Csv, r: i32, c: i32, val: f32) {
+    let idx: u64 = (r * csv.cols + c).to_u64()
+    csv.data[idx] = val
+}
+
+priv fn strip_line_ending(line: str) -> str {
+    let end: u64 = line.len()
+    while end > 0 {
+        let b: u8 = line.byte(end - 1)
+        if b == '\n' || b == '\r' {
+            end -= 1
+        } else {
+            break
+        }
+    }
+    let slice: view str = line[0..end]
+    slice.to_owned()
+}
+
+priv fn count_cols(line: str) -> i32 {
+    let count: i32 = 1
+    let i: u64 = 0
+    while i < line.len() {
+        if line.byte(i) == ',' {
+            count += 1
+        }
+        i += 1
+    }
+    count
+}
+
+priv fn parse_row_into(mut data: Vec<f32>, line: str, cols: i32) {
+    let parts = line.split(",")
+    let c: i32 = 0
+    while c < cols {
+        let uc: u64 = c.to_u64()
+        let val: f32 = if uc < parts.len() {
+            std.num.parse_f32(parts[uc].trim()) catch { std.Malformed { .. } => 0.0 }
+        } else {
+            0.0
+        }
+        data.push(val)
+        c += 1
+    }
+}
+
+pub fn create_csv(rows: i32, cols: i32) -> Csv {
+    let total: u64 = if rows > 0 && cols > 0 { (rows * cols).to_u64() } else { 0 }
+    Csv {
+        data: Vec.filled(total, 0.0f32)
+        rows
+        cols
+        header: []
+        has_header: false
+    }
+}
+
+pub fn read_csv(path: str, has_header: bool) -> Option<Csv> needs { std.sys.Fs, std.sys.Stdio } {
+    let content = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: could not open $path")
+            return .None
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("error: could not open $path")
+            return .None
+        }
+    }
+
+    if content.is_empty() {
+        return .Some(create_csv(0, 0))
+    }
+
+    let raw_lines = content.lines()
+    if raw_lines.is_empty() {
+        return .Some(create_csv(0, 0))
+    }
+
+    let first = strip_line_ending(raw_lines[0])
+    let cols: i32 = count_cols(first)
+    let header: Vec<str> = []
+    let data: Vec<f32> = Vec.with_capacity((64 * cols).to_u64())
+    let row: i32 = 0
+
+    if has_header {
+        let parts = first.split(",")
+        let c: i32 = 0
+        while c < cols && c.to_u64() < parts.len() {
+            header.push(parts[c.to_u64()].clone())
+            c += 1
+        }
+    } else {
+        parse_row_into(mut data, first, cols)
+        row += 1
+    }
+
+    let li: u64 = 1
+    while li < raw_lines.len() {
+        let line = strip_line_ending(raw_lines[li])
+        if !line.is_empty() {
+            parse_row_into(mut data, line, cols)
+            row += 1
+        }
+        li += 1
+    }
+
+    .Some(Csv {
+        data: move data
+        rows: row
+        cols
+        header: move header
+        has_header
+    })
+}
+
+pub fn write_csv(csv: Csv, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let out: str = ""
+    if csv.has_header && !csv.header.is_empty() {
+        let c: i32 = 0
+        while c < csv.cols {
+            if c > 0 {
+                out.push(",")
+            }
+            out.push(csv.header[c.to_u64()])
+            c += 1
+        }
+        out.push("\n")
+    }
+
+    let r: i32 = 0
+    while r < csv.rows {
+        let c: i32 = 0
+        while c < csv.cols {
+            if c > 0 {
+                out.push(",")
+            }
+            std.text.push_f32_shortest(mut out, csv_at(csv, r, c))
+            c += 1
+        }
+        out.push("\n")
+        r += 1
+    }
+
+    std.sys.write_text(path, out) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: could not open $path for writing")
+            return
+        }
+    }
+}
+
+pub fn print_csv(csv: Csv) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if csv.has_header && !csv.header.is_empty() {
+        let line: str = ""
+        let c: i32 = 0
+        while c < csv.cols {
+            if c > 0 {
+                line.push("\t")
+            }
+            line.push(csv.header[c.to_u64()])
+            c += 1
+        }
+        line.push("\n")
+        std.sys.Stdio.write_out(line)?
+    }
+    let r: i32 = 0
+    while r < csv.rows {
+        let line: str = ""
+        let c: i32 = 0
+        while c < csv.cols {
+            if c > 0 {
+                line.push("\t")
+            }
+            line.push(std.text.fmt_f32_fixed(csv_at(csv, r, c), 4))
+            c += 1
+        }
+        line.push("\n")
+        std.sys.Stdio.write_out(line)?
+        r += 1
+    }
+    std.sys.Stdio.write_out("[${csv.rows} rows x ${csv.cols} cols]\n")?
+}
+
+pub fn csv_to_dataset(csv: Csv, input_cols: i32, output_cols: i32) -> Option<blood_nn.dataset.Dataset> needs { std.sys.Stdio } {
+    if input_cols + output_cols > csv.cols {
+        std.sys.Stdio.eprintln("error: input_cols($input_cols) + output_cols($output_cols) > csv cols(${csv.cols})")
+        return .None
+    }
+    if input_cols <= 0 || output_cols <= 0 {
+        std.sys.Stdio.eprintln("error: input_cols and output_cols must be > 0")
+        return .None
+    }
+
+    let ds = blood_nn.dataset.create_dataset(input_cols, output_cols)
+    let out_start: i32 = csv.cols - output_cols
+
+    let r: i32 = 0
+    while r < csv.rows {
+        let input = blood_nn.matrix.create_mat(input_cols, 1)
+        let output = blood_nn.matrix.create_mat(output_cols, 1)
+
+        let c: i32 = 0
+        while c < input_cols {
+            blood_nn.matrix.mat_set(mut input, c, 0, csv_at(csv, r, c))
+            c += 1
+        }
+        let co: i32 = 0
+        while co < output_cols {
+            blood_nn.matrix.mat_set(mut output, co, 0, csv_at(csv, r, out_start + co))
+            co += 1
+        }
+
+        blood_nn.dataset.add_example(mut ds, input, output)
+        r += 1
+    }
+    .Some(move ds)
+}

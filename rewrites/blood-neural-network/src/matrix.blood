@@ -1,0 +1,329 @@
+namespace blood_nn.matrix
+
+pub struct Matrix {
+    pub rows: i32
+    pub cols: i32
+    pub data: Vec<f32>
+}
+
+pub fn empty_mat() -> Matrix {
+    Matrix { rows: 0, cols: 0, data: [] }
+}
+
+priv fn mat_error(msg: str) -> Matrix needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+    empty_mat()
+}
+
+pub fn mat_at(m: Matrix, r: i32, c: i32) -> f32 {
+    let idx: u64 = (r * m.cols + c).to_u64()
+    m.data[idx]
+}
+
+pub fn mat_set(mut m: Matrix, r: i32, c: i32, val: f32) {
+    let idx: u64 = (r * m.cols + c).to_u64()
+    m.data[idx] = val
+}
+
+pub fn print_mat(a: Matrix) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let i: i32 = 0
+    while i < a.rows {
+        let line: str = ""
+        let j: i32 = 0
+        while j < a.cols {
+            line.push(std.text.fmt_f32_fixed(mat_at(a, i, j), 6))
+            line.push("\t")
+            j += 1
+        }
+        line.push("\n")
+        std.sys.Stdio.write_out(line)?
+        i += 1
+    }
+}
+
+priv fn is_ascii_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == 11 || b == 12
+}
+
+pub fn read_stdin_f32() -> Option<f32> needs { std.sys.Stdio } {
+    let ch = std.bytes.Bytes.with_capacity(1)
+    let tok = std.bytes.Bytes.new()
+    let started: bool = false
+    loop {
+        ch.clear()
+        let n = std.sys.Stdio.read_in_max(mut ch, 1) catch { std.sys.IoError { .. } => return .None }
+        if n == 0 {
+            break
+        }
+        let b: u8 = ch.view_of()[0]
+        if is_ascii_space(b) {
+            if started {
+                break
+            }
+        } else {
+            started = true
+            tok.push_byte(b)
+        }
+    }
+    if !started {
+        return .None
+    }
+    let s = tok.to_str() catch { std.Malformed { .. } => return .None }
+    let val = std.num.parse_f32(s) catch { std.Malformed { .. } => return .None }
+    .Some(val)
+}
+
+pub fn input_mat(mut a: Matrix) needs { std.sys.Stdio } {
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let .Some(v) = read_stdin_f32() else {
+                std.sys.Stdio.eprintln("error : invalid or missing input, matrix incomplete")
+                return
+            }
+            mat_set(mut a, i, j, v)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+pub fn create_mat(row: i32, col: i32) -> Matrix {
+    if row <= 0 || col <= 0 {
+        return Matrix { rows: row, cols: col, data: [] }
+    }
+    let total: u64 = (row * col).to_u64()
+    Matrix { rows: row, cols: col, data: Vec.filled(total, 0.0f32) }
+}
+
+pub fn copy_mat(a: Matrix) -> Matrix {
+    let c = create_mat(a.rows, a.cols)
+    let total: u64 = (a.rows * a.cols).to_u64()
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i]
+        i += 1
+    }
+    c
+}
+
+pub fn free_mat(mut a: Matrix) {
+    if !a.data.is_empty() {
+        a.data.clear()
+        a.rows = 0
+        a.cols = 0
+    }
+}
+
+pub fn zero_mat(mut a: Matrix) {
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            mat_set(mut a, i, j, 0.0)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+pub fn rand_init_mat(mut a: Matrix, mut rng: std.rand.Rng) {
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let v: f32 = rng.unit_f32() * 2.0 - 1.0
+            mat_set(mut a, i, j, v)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+/// Uniform random initialization in [-1/sqrt(input_size), 1/sqrt(input_size)].
+pub fn xavier_init_mat(mut a: Matrix, input_size: i32, mut rng: std.rand.Rng) {
+    let limit: f32 = 1.0 / std.f32.sqrt(input_size.to_f32())
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let v: f32 = (rng.unit_f32() * 2.0 - 1.0) * limit
+            mat_set(mut a, i, j, v)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+/// Uniform random initialization in [-sqrt(2/input_size), sqrt(2/input_size)].
+pub fn he_init_mat(mut a: Matrix, input_size: i32, mut rng: std.rand.Rng) {
+    let limit: f32 = std.f32.sqrt(2.0 / input_size.to_f32())
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let v: f32 = (rng.unit_f32() * 2.0 - 1.0) * limit
+            mat_set(mut a, i, j, v)
+            j += 1
+        }
+        i += 1
+    }
+}
+
+pub fn add_mat(a: Matrix, b: Matrix) -> Matrix needs { std.sys.Stdio } {
+    if a.rows != b.rows || a.cols != b.cols {
+        return mat_error("matrices not compatable for addition")
+    }
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i] + b.data[i]
+        i += 1
+    }
+    c
+}
+
+pub fn sub_mat(a: Matrix, b: Matrix) -> Matrix needs { std.sys.Stdio } {
+    if a.rows != b.rows || a.cols != b.cols {
+        return mat_error("matrices not compatable for subtraction")
+    }
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i] - b.data[i]
+        i += 1
+    }
+    c
+}
+
+pub fn scalarmul_mat(a: Matrix, b: f32) -> Matrix {
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i] * b
+        i += 1
+    }
+    c
+}
+
+pub fn mul_mat(a: Matrix, b: Matrix) -> Matrix needs { std.sys.Stdio } {
+    if a.cols != b.rows {
+        return mat_error("matrices not compatable for multiplication")
+    }
+    let c = create_mat(a.rows, b.cols)
+    let a_rows: u64 = a.rows.to_u64()
+    let a_cols: u64 = a.cols.to_u64()
+    let b_cols: u64 = b.cols.to_u64()
+    let i: u64 = 0
+    while i < a_rows {
+        let row_a: u64 = i * a_cols
+        let row_c: u64 = i * b_cols
+        let j: u64 = 0
+        while j < b_cols {
+            let sum: f32 = 0.0
+            let k: u64 = 0
+            while k < a_cols {
+                sum += a.data[row_a + k] * b.data[k * b_cols + j]
+                k += 1
+            }
+            c.data[row_c + j] = sum
+            j += 1
+        }
+        i += 1
+    }
+    c
+}
+
+pub fn transpose_mat(a: Matrix) -> Matrix {
+    let c = create_mat(a.cols, a.rows)
+    let a_rows: u64 = a.rows.to_u64()
+    let a_cols: u64 = a.cols.to_u64()
+    let i: u64 = 0
+    while i < a_cols {
+        let row_c: u64 = i * a_rows
+        let j: u64 = 0
+        while j < a_rows {
+            c.data[row_c + j] = a.data[j * a_cols + i]
+            j += 1
+        }
+        i += 1
+    }
+    c
+}
+
+pub fn elemul_mat(a: Matrix, b: Matrix) -> Matrix needs { std.sys.Stdio } {
+    if a.rows != b.rows || a.cols != b.cols {
+        return mat_error("matrices not compatable for element wise multiplication")
+    }
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i] * b.data[i]
+        i += 1
+    }
+    c
+}
+
+pub fn elediv_mat(a: Matrix, b: Matrix) -> Matrix needs { std.sys.Stdio } {
+    if a.rows != b.rows || a.cols != b.cols {
+        return mat_error("matrices not compatable for element wise division")
+    }
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = a.data[i] / b.data[i]
+        i += 1
+    }
+    c
+}
+
+pub fn other_op_mat(a: Matrix, op: fn(f32) -> f32) -> Matrix {
+    let total: u64 = a.data.len()
+    let c = create_mat(a.rows, a.cols)
+    let i: u64 = 0
+    while i < total {
+        c.data[i] = op(a.data[i])
+        i += 1
+    }
+    c
+}
+
+pub fn find_max(a: Matrix) -> f32 {
+    let max_val: f32 = mat_at(a, 0, 0)
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let v: f32 = mat_at(a, i, j)
+            if v > max_val {
+                max_val = v
+            }
+            j += 1
+        }
+        i += 1
+    }
+    max_val
+}
+
+pub fn find_max_abs(a: Matrix) -> f32 {
+    let max_val: f32 = std.f32.abs(mat_at(a, 0, 0))
+    let i: i32 = 0
+    while i < a.rows {
+        let j: i32 = 0
+        while j < a.cols {
+            let v: f32 = std.f32.abs(mat_at(a, i, j))
+            if v > max_val {
+                max_val = v
+            }
+            j += 1
+        }
+        i += 1
+    }
+    max_val
+}

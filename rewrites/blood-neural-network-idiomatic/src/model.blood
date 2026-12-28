@@ -1,0 +1,121 @@
+namespace blood_nn.model
+
+const INIT_CAPACITY: u64 = 2
+
+pub struct NeuralNetwork {
+    pub layers: Vec<blood_nn.layer.DenseLayer>
+    pub num_of_layers: i32
+}
+
+pub fn create_neural_network() -> NeuralNetwork {
+    NeuralNetwork {
+        layers: Vec.with_capacity(INIT_CAPACITY)
+        num_of_layers: 0
+    }
+}
+
+pub fn add_layer(mut network: NeuralNetwork, move layer: blood_nn.layer.DenseLayer) {
+    network.layers.push(move layer)
+    network.num_of_layers += 1
+}
+
+/// Zero-allocation forward pass through all layers; returns a borrowed view of the last layer's output.
+pub fn forward_network(
+    input: blood_nn.matrix.Matrix,
+    mut network: NeuralNetwork,
+) -> view blood_nn.matrix.Matrix from { network } {
+    let n: u64 = network.num_of_layers.to_u64()
+    for idx in 0..n {
+        if idx == 0 {
+            blood_nn.layer.forward_pass(input, mut network.layers[0])
+        } else {
+            let prev: u64 = idx - 1
+            let prev_out = std.mem.replace(mut network.layers[prev].output, blood_nn.matrix.empty_mat())
+            blood_nn.layer.forward_pass(prev_out, mut network.layers[idx])
+            network.layers[prev].output = move prev_out
+        }
+    }
+    network.layers[n - 1].output
+}
+
+/// Zero-allocation backward pass through all layers (for per-example SGD).
+pub fn backward_network(loss_grad: blood_nn.matrix.Matrix, mut network: NeuralNetwork) {
+    let last: i32 = network.num_of_layers - 1
+    let i: i32 = last
+    while i >= 0 {
+        let idx: u64 = i.to_u64()
+        if i == last {
+            blood_nn.layer.backward_pass(loss_grad, mut network.layers[idx])
+        } else {
+            let next: u64 = idx + 1
+            let next_dx = std.mem.replace(mut network.layers[next].dx, blood_nn.matrix.empty_mat())
+            blood_nn.layer.backward_pass(next_dx, mut network.layers[idx])
+            network.layers[next].dx = move next_dx
+        }
+        i -= 1
+    }
+}
+
+/// Fused zero-allocation backward + gradient accumulation pass for mini-batch SGD.
+pub fn backward_and_accumulate_network(loss_grad: blood_nn.matrix.Matrix, mut network: NeuralNetwork) {
+    let last: i32 = network.num_of_layers - 1
+    let i: i32 = last
+    while i >= 0 {
+        let idx: u64 = i.to_u64()
+        let compute_dx: bool = i > 0
+        if i == last {
+            blood_nn.layer.backward_and_accumulate(loss_grad, mut network.layers[idx], compute_dx)
+        } else {
+            let next: u64 = idx + 1
+            let next_dx = std.mem.replace(mut network.layers[next].dx, blood_nn.matrix.empty_mat())
+            blood_nn.layer.backward_and_accumulate(next_dx, mut network.layers[idx], compute_dx)
+            network.layers[next].dx = move next_dx
+        }
+        i -= 1
+    }
+}
+
+/// In-place per-example SGD update (zero allocations).
+pub fn update_weights(mut network: NeuralNetwork, learning_rate: f32) {
+    let n: u64 = network.num_of_layers.to_u64()
+    for idx in 0..n {
+        let w_len: u64 = network.layers[idx].weights.data.len()
+        for k in 0..w_len {
+            network.layers[idx].weights.data[k] -= learning_rate * network.layers[idx].dw.data[k]
+        }
+        let b_len: u64 = network.layers[idx].bias.data.len()
+        for k in 0..b_len {
+            network.layers[idx].bias.data[k] -= learning_rate * network.layers[idx].db.data[k]
+        }
+    }
+}
+
+pub fn zero_network_accumulators(mut nn: NeuralNetwork) {
+    let n: u64 = nn.num_of_layers.to_u64()
+    for idx in 0..n {
+        blood_nn.layer.zero_accumulators(mut nn.layers[idx])
+    }
+}
+
+pub fn accumulate_network_gradients(mut nn: NeuralNetwork) {
+    let n: u64 = nn.num_of_layers.to_u64()
+    for idx in 0..n {
+        blood_nn.layer.accumulate_gradients(mut nn.layers[idx])
+    }
+}
+
+/// In-place mini-batch SGD update (zero allocations).
+pub fn update_weights_batch(mut nn: NeuralNetwork, lr: f32, batch_size: i32) {
+    let scale: f32 = lr / batch_size.to_f32()
+    let n: u64 = nn.num_of_layers.to_u64()
+    for idx in 0..n {
+        let w_len: u64 = nn.layers[idx].weights.data.len()
+        for k in 0..w_len {
+            nn.layers[idx].weights.data[k] -= scale * nn.layers[idx].accumulated_dw.data[k]
+        }
+        let b_len: u64 = nn.layers[idx].bias.data.len()
+        for k in 0..b_len {
+            nn.layers[idx].bias.data[k] -= scale * nn.layers[idx].accumulated_db.data[k]
+        }
+    }
+}

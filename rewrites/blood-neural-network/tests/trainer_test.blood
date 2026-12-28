@@ -1,0 +1,79 @@
+namespace blood_nn.trainer_test
+
+priv fn run() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let rng = std.rand.seeded(std.sys.Clock.now())
+
+    // build dataset — y = x^2 for x = 1..20
+    let ds = blood_nn.dataset.create_dataset(1, 1)
+    let x: i32 = 1
+    while x <= 20 {
+        let input = blood_nn.matrix.create_mat(1, 1)
+        let output = blood_nn.matrix.create_mat(1, 1)
+        blood_nn.matrix.mat_set(mut input, 0, 0, x.to_f32())
+        blood_nn.matrix.mat_set(mut output, 0, 0, (x * x).to_f32())
+        blood_nn.dataset.add_example(mut ds, input, output)
+        x += 1
+    }
+    let first_val = std.text.fmt_f32_fixed(blood_nn.matrix.mat_at(ds.inputs[0], 0, 0), 6)
+    std.sys.Stdio.write_out("DEBUG trainer_test: ds->num_examples=${ds.num_examples}\n")?
+    std.sys.Stdio.write_out(
+        "DEBUG trainer_test: ds->inputs[0] rows=${ds.inputs[0].rows} cols=${ds.inputs[0].cols} val=$first_val\n",
+    )?
+
+    // build network
+    let nn = blood_nn.model.create_neural_network()
+    let l1 = blood_nn.layer.create_dense_layer(1, 8, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l1)
+    let l2 = blood_nn.layer.create_dense_layer(8, 8, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l2)
+    let l3 = blood_nn.layer.create_dense_layer(8, 1, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l3)
+
+    // create trained model and normalize dataset once
+    let model = blood_nn.trainer.create_trained_model(move nn)
+    blood_nn.trainer.normalize_dataset(mut ds, mut model)
+
+    // create dataloader with batch size 4
+    let dl = blood_nn.dataloader.create_dataloader(ds, 4, mut rng)
+
+    // train
+    blood_nn.trainer.train(mut model, ds, mut dl, 10000, 0.1, .Mse, mut rng)?
+
+    // save
+    blood_nn.trainer.save_model(model, "model.bin")?
+
+    // test predictions for x = 21..30
+    std.sys.Stdio.write_out("\nTesting predictions:\n")?
+    let tx: i32 = 21
+    while tx <= 30 {
+        let test_input = blood_nn.matrix.create_mat(1, 1)
+        blood_nn.matrix.mat_set(mut test_input, 0, 0, tx.to_f32())
+
+        let predicted = blood_nn.trainer.predict(mut model, test_input)
+        let expected: f32 = (tx * tx).to_f32()
+        let pred_val: f32 = blood_nn.matrix.mat_at(predicted, 0, 0)
+        let err_pct: f32 = std.f32.abs(pred_val - expected) / expected * 100.0
+
+        let pred_s = std.text.fmt_f32_fixed(pred_val, 2)
+        let exp_s = std.text.fmt_f32_fixed(expected, 2)
+        let err_s = std.text.fmt_f32_fixed(err_pct, 2)
+        std.sys.Stdio.write_out("x=$tx: predicted=$pred_s expected=$exp_s error=$err_s%\n")?
+        tx += 1
+    }
+
+    let temp = blood_nn.matrix.create_mat(1, 1)
+    blood_nn.matrix.mat_set(mut temp, 0, 0, 17.543)
+    let pout = blood_nn.trainer.predict(mut model, temp)
+    let pout_s = std.text.fmt_f32_fixed(blood_nn.matrix.mat_at(pout, 0, 0), 6)
+    std.sys.Stdio.write_out("predicted output : $pout_s")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

@@ -1,0 +1,124 @@
+namespace blood_nn.model
+
+const INIT_CAPACITY: u64 = 2
+
+pub struct NeuralNetwork {
+    pub layers: Vec<blood_nn.layer.DenseLayer>
+    pub num_of_layers: i32
+}
+
+pub fn create_neural_network() -> NeuralNetwork {
+    NeuralNetwork {
+        layers: Vec.with_capacity(INIT_CAPACITY)
+        num_of_layers: 0
+    }
+}
+
+pub fn add_layer(mut network: NeuralNetwork, move layer: blood_nn.layer.DenseLayer) {
+    network.layers.push(move layer)
+    network.num_of_layers += 1
+}
+
+pub fn forward_network(
+    input: blood_nn.matrix.Matrix,
+    mut network: NeuralNetwork,
+) -> view blood_nn.matrix.Matrix from { network } needs { std.sys.Stdio } {
+    let i: i32 = 0
+    while i < network.num_of_layers {
+        let idx: u64 = i.to_u64()
+        if i == 0 {
+            blood_nn.layer.forward_pass(input, mut network.layers[0])
+        } else {
+            let prev: u64 = idx - 1
+            let prev_out = std.mem.replace(mut network.layers[prev].output, blood_nn.matrix.empty_mat())
+            blood_nn.layer.forward_pass(prev_out, mut network.layers[idx])
+            network.layers[prev].output = move prev_out
+        }
+        i += 1
+    }
+    let last: u64 = (network.num_of_layers - 1).to_u64()
+    network.layers[last].output
+}
+
+pub fn backward_network(
+    loss_grad: blood_nn.matrix.Matrix,
+    mut network: NeuralNetwork,
+) needs { std.sys.Stdio } {
+    let last: i32 = network.num_of_layers - 1
+    let i: i32 = last
+    while i >= 0 {
+        let idx: u64 = i.to_u64()
+        if i == last {
+            blood_nn.layer.backward_pass(loss_grad, mut network.layers[idx])
+        } else {
+            let next: u64 = idx + 1
+            let next_dx = std.mem.replace(mut network.layers[next].dx, blood_nn.matrix.empty_mat())
+            blood_nn.layer.backward_pass(next_dx, mut network.layers[idx])
+            network.layers[next].dx = move next_dx
+        }
+        i -= 1
+    }
+}
+
+pub fn update_weights(mut network: NeuralNetwork, learning_rate: f32) needs { std.sys.Stdio } {
+    let i: i32 = network.num_of_layers - 1
+    while i >= 0 {
+        let idx: u64 = i.to_u64()
+        let delta_w = blood_nn.matrix.scalarmul_mat(network.layers[idx].dw, learning_rate)
+        let new_weight = blood_nn.matrix.sub_mat(network.layers[idx].weights, delta_w)
+        network.layers[idx].weights = move new_weight
+
+        let delta_b = blood_nn.matrix.scalarmul_mat(network.layers[idx].db, learning_rate)
+        let new_bias = blood_nn.matrix.sub_mat(network.layers[idx].bias, delta_b)
+        network.layers[idx].bias = move new_bias
+        i -= 1
+    }
+}
+
+pub fn zero_network_accumulators(mut nn: NeuralNetwork) {
+    let i: i32 = 0
+    while i < nn.num_of_layers {
+        let idx: u64 = i.to_u64()
+        blood_nn.layer.zero_accumulators(mut nn.layers[idx])
+        i += 1
+    }
+}
+
+pub fn accumulate_network_gradients(mut nn: NeuralNetwork) {
+    let i: i32 = 0
+    while i < nn.num_of_layers {
+        let idx: u64 = i.to_u64()
+        blood_nn.layer.accumulate_gradients(mut nn.layers[idx])
+        i += 1
+    }
+}
+
+pub fn update_weights_batch(mut nn: NeuralNetwork, lr: f32, batch_size: i32) {
+    let bs: f32 = batch_size.to_f32()
+    let i: i32 = 0
+    while i < nn.num_of_layers {
+        let idx: u64 = i.to_u64()
+        let w_rows: i32 = nn.layers[idx].weights.rows
+        let w_cols: i32 = nn.layers[idx].weights.cols
+        let r: i32 = 0
+        while r < w_rows {
+            let c: i32 = 0
+            while c < w_cols {
+                let w: f32 = blood_nn.matrix.mat_at(nn.layers[idx].weights, r, c)
+                let g: f32 = blood_nn.matrix.mat_at(nn.layers[idx].accumulated_dw, r, c)
+                blood_nn.matrix.mat_set(mut nn.layers[idx].weights, r, c, w - lr * (g / bs))
+                c += 1
+            }
+            r += 1
+        }
+        let b_rows: i32 = nn.layers[idx].bias.rows
+        let br: i32 = 0
+        while br < b_rows {
+            let b: f32 = blood_nn.matrix.mat_at(nn.layers[idx].bias, br, 0)
+            let g: f32 = blood_nn.matrix.mat_at(nn.layers[idx].accumulated_db, br, 0)
+            blood_nn.matrix.mat_set(mut nn.layers[idx].bias, br, 0, b - lr * (g / bs))
+            br += 1
+        }
+        i += 1
+    }
+}

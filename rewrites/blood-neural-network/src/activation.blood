@@ -1,0 +1,46 @@
+namespace blood_nn.activation
+
+pub fn no_activation(a: f32) -> f32 {
+    a
+}
+
+pub fn no_activ_derivative(_a: f32) -> f32 {
+    1.0
+}
+
+pub fn sigmoid_activation(a: f32) -> f32 {
+    1.0 / (1.0 + std.f32.exp(-a))
+}
+
+pub fn sigmoid_derivative(a: f32) -> f32 {
+    let e: f32 = std.f32.exp(-a)
+    let denom: f32 = 1.0 + e
+    e / (denom * denom)
+}
+
+pub fn relu_activation(a: f32) -> f32 {
+    if a > 0.0 { a } else { 0.0 }
+}
+
+pub fn relu_derivative(a: f32) -> f32 {
+    if a > 0.0 { 1.0 } else { 0.0 }
+}
+
+pub fn leaky_relu_activation(a: f32) -> f32 {
+    if a > 0.0 { a } else { 0.01 * a }
+}
+
+pub fn leaky_relu_derivative(a: f32) -> f32 {
+    if a > 0.0 { 1.0 } else { 0.01 }
+}
+
+pub fn tanh_activation(a: f32) -> f32 {
+    let ep: f32 = std.f32.exp(a)
+    let em: f32 = std.f32.exp(-a)
+    (ep - em) / (ep + em)
+}
+
+pub fn tanh_derivative(a: f32) -> f32 {
+    let sum: f32 = std.f32.exp(a) + std.f32.exp(-a)
+    4.0 / (sum * sum)
+}

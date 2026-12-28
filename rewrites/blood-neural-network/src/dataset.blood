@@ -1,0 +1,27 @@
+namespace blood_nn.dataset
+
+const DATASET_INIT_CAPACITY: u64 = 8
+
+pub struct Dataset {
+    pub inputs: Vec<blood_nn.matrix.Matrix>
+    pub outputs: Vec<blood_nn.matrix.Matrix>
+    pub num_examples: i32
+    pub input_size: i32
+    pub output_size: i32
+}
+
+pub fn create_dataset(input_size: i32, output_size: i32) -> Dataset {
+    Dataset {
+        inputs: Vec.with_capacity(DATASET_INIT_CAPACITY)
+        outputs: Vec.with_capacity(DATASET_INIT_CAPACITY)
+        num_examples: 0
+        input_size
+        output_size
+    }
+}
+
+pub fn add_example(mut ds: Dataset, input: blood_nn.matrix.Matrix, output: blood_nn.matrix.Matrix) {
+    ds.inputs.push(blood_nn.matrix.copy_mat(input))
+    ds.outputs.push(blood_nn.matrix.copy_mat(output))
+    ds.num_examples += 1
+}

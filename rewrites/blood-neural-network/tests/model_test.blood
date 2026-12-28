@@ -1,0 +1,31 @@
+namespace blood_nn.model_test
+
+priv fn run() -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let rng = std.rand.seeded(std.sys.Clock.now())
+    std.sys.Stdio.write_out("input matrix:\n")?
+    let a = blood_nn.matrix.create_mat(3, 1)
+    blood_nn.matrix.input_mat(mut a)
+    blood_nn.matrix.print_mat(a)?
+    std.sys.Stdio.write_out("\n")?
+
+    let nn = blood_nn.model.create_neural_network()
+    let l1 = blood_nn.layer.create_dense_layer(3, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l1)
+    let l2 = blood_nn.layer.create_dense_layer(4, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l2)
+    let l3 = blood_nn.layer.create_dense_layer(4, 4, blood_nn.activation.sigmoid_activation, blood_nn.activation.sigmoid_derivative, mut rng)
+    blood_nn.model.add_layer(mut nn, move l3)
+
+    let final_output = blood_nn.model.forward_network(a, mut nn)
+    blood_nn.matrix.print_mat(final_output)?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Stdio } {
+    run() catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("error: io failure")
+            1
+        }
+    }
+}

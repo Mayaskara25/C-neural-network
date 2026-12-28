@@ -1,0 +1,95 @@
+namespace blood_nn.verify
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_epoch(
+    mut model: blood_nn.trainer.TrainedModel,
+    ds: blood_nn.dataset.Dataset,
+    mut dl: blood_nn.dataloader.DataLoader,
+    mut rng: std.rand.Rng,
+) -> f32 {
+    blood_nn.trainer.train_one_epoch(mut model, ds, mut dl, 0.05, .Mse, mut rng)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_zero_alloc_predict(
+    mut model: blood_nn.trainer.TrainedModel,
+    x: blood_nn.matrix.Matrix,
+    mut out: blood_nn.matrix.Matrix,
+) {
+    blood_nn.trainer.predict_into(mut model, x, mut out)
+}
+
+test "training epoch and predict_into perform zero heap allocations" {
+    let rng = std.rand.seeded(42)
+    let ds = blood_nn.dataset.create_dataset(2, 2)
+    for i in 0..16u64 {
+        let inp = blood_nn.matrix.create_mat(2, 1)
+        let out = blood_nn.matrix.create_mat(2, 1)
+        inp.data[0] = (i + 1).to_f32()
+        inp.data[1] = (i + 2).to_f32()
+        out.data[0] = inp.data[0] + inp.data[1]
+        out.data[1] = inp.data[0] - inp.data[1]
+        blood_nn.dataset.add_example(mut ds, inp, out)
+    }
+
+    let nn = blood_nn.model.create_neural_network()
+    let l1 = blood_nn.layer.create_dense_layer(2, 8, .Relu, mut rng)
+    blood_nn.model.add_layer(mut nn, move l1)
+    let l2 = blood_nn.layer.create_dense_layer(8, 2, .Linear, mut rng)
+    blood_nn.model.add_layer(mut nn, move l2)
+
+    let model = blood_nn.trainer.create_trained_model(move nn)
+    blood_nn.trainer.normalize_dataset(mut ds, mut model)
+    let dl = blood_nn.dataloader.create_dataloader(ds, 4, mut rng)
+
+    let loss1: f32 = run_zero_alloc_epoch(mut model, ds, mut dl, mut rng)
+    let loss2: f32 = run_zero_alloc_epoch(mut model, ds, mut dl, mut rng)
+    assert std.f32.is_finite(loss1)
+    assert std.f32.is_finite(loss2)
+
+    let probe = blood_nn.matrix.create_mat(2, 1)
+    probe.data[0] = 3.0
+    probe.data[1] = 4.0
+    let pred = blood_nn.matrix.create_mat(2, 1)
+    run_zero_alloc_predict(mut model, probe, mut pred)
+    assert std.f32.is_finite(pred.data[0])
+    assert std.f32.is_finite(pred.data[1])
+}
+
+test "in-memory save_model and load_model round-trip and reject truncation" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rng = std.rand.seeded(7)
+        let nn = blood_nn.model.create_neural_network()
+        let l1 = blood_nn.layer.create_dense_layer(2, 4, .Relu, mut rng)
+        blood_nn.model.add_layer(mut nn, move l1)
+        let l2 = blood_nn.layer.create_dense_layer(4, 1, .Sigmoid, mut rng)
+        blood_nn.model.add_layer(mut nn, move l2)
+
+        let model = blood_nn.trainer.create_trained_model(move nn)
+        model.input_max = blood_nn.matrix.create_mat(2, 1)
+        model.input_max.data[0] = 10.0
+        model.input_max.data[1] = 20.0
+        model.output_max = blood_nn.matrix.create_mat(1, 1)
+        model.output_max.data[0] = 100.0
+
+        let x = blood_nn.matrix.create_mat(2, 1)
+        x.data[0] = 5.0
+        x.data[1] = 8.0
+        let before = blood_nn.trainer.predict(mut model, x)
+
+        blood_nn.trainer.save_model(model, "mem_model.bin")?
+        let loaded_opt = blood_nn.trainer.load_model("mem_model.bin")?
+        assert loaded_opt.is_some()
+        if loaded_opt is .Some(loaded) {
+            let after = blood_nn.trainer.predict(mut loaded, x)
+            assert before.data[0] == after.data[0]
+        }
+
+        // Truncated model must cleanly return .None
+        let raw = std.sys.Fs.read("mem_model.bin")?
+        let short_bytes: Vec<u8> = raw.slice(0, 12)
+        std.sys.Fs.write("trunc.bin", short_bytes)?
+        let bad = blood_nn.trainer.load_model("trunc.bin")?
+        assert bad.is_none()
+    }
+}
